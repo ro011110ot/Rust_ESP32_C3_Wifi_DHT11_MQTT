@@ -1,7 +1,28 @@
 fn main() {
+    // --- PART 1: Environment Variables from .env ---
+    // Read .env file if it exists and provide variables to cargo
+    if let Ok(content) = std::fs::read_to_string(".env") {
+        for line in content.lines() {
+            // Ignore comments and empty lines
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+
+            if let Some((key, value)) = line.split_once('=') {
+                // Remove potential quotes from the value
+                let clean_value = value.trim().trim_matches('"').trim_matches('\'');
+                println!("cargo:rustc-env={}={}", key.trim(), clean_value);
+            }
+        }
+    }
+    // Re-run this script if .env changes
+    println!("cargo:rerun-if-changed=.env");
+
+    // --- PART 2: Existing Linker Logic ---
     linker_be_nice();
     println!("cargo:rustc-link-arg=-Tdefmt.x");
-    // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
+    // make sure linkall.x is the last linker script
     println!("cargo:rustc-link-arg=-Tlinkall.x");
 }
 
@@ -55,7 +76,6 @@ fn linker_be_nice() {
                 }
                 _ => (),
             },
-            // we don't have anything helpful for "missing-lib" yet
             _ => {
                 std::process::exit(1);
             }

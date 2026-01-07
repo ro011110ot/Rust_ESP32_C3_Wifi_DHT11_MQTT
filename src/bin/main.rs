@@ -1,57 +1,77 @@
 #![no_std]
 #![no_main]
-#![deny(
-    clippy::mem_forget,
-    reason = "mem::forget is generally not safe to do with esp_hal types, especially those \
-    holding buffers for the duration of a data transfer."
-)]
-#![deny(clippy::large_stack_frames)]
 
-use defmt::info;
+extern crate alloc; // defmt-rtt als externe Crate verlinken (mit Underscore statt Bindestrich!)
+extern crate defmt_rtt;
+
+use defmt::{error, info, Debug2Format};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
+use esp_backtrace as _;
+// Backtrace support
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
-use {esp_backtrace as _, esp_println as _};
+use esp_println::println;
+// Frühe Debug-Ausgaben
 
-extern crate alloc;
+// WiFi-Modul aus der Library verwenden
+use c3_outdoor::wifi;
 
-// This creates a default app-descriptor required by the esp-idf bootloader.
-// For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
 
-#[allow(
-    clippy::large_stack_frames,
-    reason = "it's not unusual to allocate larger buffers etc. in main"
-)]
+const SSID: &str = env!("SSID");
+const PASSWORD: &str = env!("PASSWORD");
+
+// Expliziter Panic Handler
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    println!("PANIC: {:?}", info);
+    error!("PANIC: {}", Debug2Format(info));
+    loop {}
+}
+
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
-    // generator version: 1.1.0
+    println!("Starting ESP32-C3...");
 
+    // Hardware initialisieren
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 66320);
+    println!("Initializing heap...");
+    esp_alloc::heap_allocator!(size: 72 * 1024);
 
+    println!("Starting RTOS...");
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     let sw_interrupt =
         esp_hal::interrupt::software::SoftwareInterruptControl::new(peripherals.SW_INTERRUPT);
     esp_rtos::start(timg0.timer0, sw_interrupt.software_interrupt0);
 
-    info!("Embassy initialized!");
+    println!("ESP32-C3 Outdoor-Station gestartet");
+    info!("ESP32-C3 Outdoor-Station gestartet");
 
-    let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
-    let (mut _wifi_controller, _interfaces) =
-        esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
-            .expect("Failed to initialize Wi-Fi controller");
+    // WiFi initialisieren
+    println!("Initializing WiFi...");
+    let wifi = wifi::init(peripherals.WIFI, SSID, PASSWORD, spawner)
+        .await
+        .expect("WiFi-Initialisierung fehlgeschlagen");
 
-    // TODO: Spawn some tasks
-    let _ = spawner;
+    println!("Waiting for IP...");
+    // Auf IP-Adresse warten
+    let ip = wifi.wait_for_ip().await;
+    println!("IP-Adresse erhalten: {:?}", ip);
+    info!("IP-Adresse erhalten: {}", ip);
 
+    // Hauptprogramm
     loop {
-        info!("Hello world!");
-        Timer::after(Duration::from_secs(1)).await;
-    }
+        info!("Outdoor-Station läuft...");
 
-    // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v~1.0/examples
+        // Hier kannst du weitere Funktionalität hinzufügen:
+        // - Sensoren auslesen
+        // - HTTP-Requests senden
+        // - MQTT-Messages publishen
+        // - etc.
+
+        Timer::after(Duration::from_secs(60)).await;
+    }
 }
